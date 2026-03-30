@@ -1,0 +1,538 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+  * { margin:0; padding:0; box-sizing:border-box; image-rendering: pixelated; }
+  body {
+    background: #1a1a2e;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 100vh;
+    font-family: 'Press Start 2P', monospace;
+    color: #fff;
+  }
+  #game-wrapper {
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    width: 100%; max-width: 800px; padding: 10px;
+  }
+  #hud {
+    display: flex; justify-content: space-between; width: 100%;
+    background: #0d0d1a; border: 3px solid #4a9eff;
+    padding: 8px 14px; font-size: 7px; color: #fff; flex-wrap: wrap; gap: 6px;
+  }
+  .hud-item { display: flex; flex-direction: column; gap: 3px; }
+  .hud-label { color: #888; font-size: 5px; }
+  .hud-val { color: #ffe066; }
+  #hud-speed-val { color: #66ff99; }
+  #hud-next-val { color: #ff9944; font-size: 6px; }
+  #gameCanvas {
+    width: 100%; max-width: 800px; height: 320px; display: block;
+    border: 3px solid #4a9eff; background: #87ceeb;
+    image-rendering: pixelated; cursor: none;
+  }
+  #ctrl-bar {
+    background: #0d0d1a; border: 2px solid #333;
+    padding: 6px 14px; font-size: 6px; color: #aaa;
+    text-align: center; width: 100%; letter-spacing: 1px;
+  }
+  #overlay {
+    position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.82);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; z-index: 10;
+  }
+  #overlay h1 { font-size: 13px; color: #ffe066; text-align: center; text-shadow: 3px 3px #cc0000; line-height: 1.8; }
+  #overlay p { font-size: 7px; color: #ccc; text-align: center; line-height: 2; }
+  #overlay .score-big { font-size: 20px; color: #66ff99; text-shadow: 2px 2px #006600; }
+  #overlay button {
+    font-family: 'Press Start 2P', monospace; font-size: 8px;
+    background: #4a9eff; color: #000; border: none; padding: 10px 20px; cursor: pointer; margin-top: 6px;
+  }
+  #overlay button:hover { background: #ffe066; }
+  #canvas-wrap { position: relative; width: 100%; max-width: 800px; }
+  #mobile-ctrl {
+    display: flex; gap: 10px; width: 100%; max-width: 800px;
+    justify-content: center; padding: 4px 0;
+  }
+  .m-btn {
+    font-family: 'Press Start 2P', monospace; font-size: 9px;
+    padding: 10px 18px; background: #1a3a5c; color: #4a9eff;
+    border: 2px solid #4a9eff; cursor: pointer;
+    user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  }
+  .m-btn:active { background: #4a9eff; color: #000; }
+</style>
+</head>
+<body>
+<div id="game-wrapper">
+  <div id="hud">
+    <div class="hud-item"><span class="hud-label">SKOR</span><span class="hud-val" id="hud-score">0</span></div>
+    <div class="hud-item"><span class="hud-label">KECEPATAN</span><span id="hud-speed-val">0 km/h</span></div>
+    <div class="hud-item"><span class="hud-label">STASIUN BERIKUT</span><span id="hud-next-val">BOGOR</span></div>
+    <div class="hud-item"><span class="hud-label">NYAWA</span><span class="hud-val" id="hud-lives">♥ ♥ ♥</span></div>
+  </div>
+  <div id="canvas-wrap">
+    <canvas id="gameCanvas" width="800" height="320"></canvas>
+    <div id="overlay">
+      <h1>KRL 205JR<br>SIMULATOR</h1>
+      <p>Hentikan kereta tepat di zona hijau (ujung kanan platform)<br>untuk mendapat poin maksimal!</p>
+      <p>← → percepat / perlambat &nbsp;|&nbsp; SPACE rem darurat</p>
+      <button onclick="startGame()">▶ MULAI</button>
+    </div>
+  </div>
+  <div id="mobile-ctrl">
+    <button class="m-btn" id="btn-left">◄ PELAN</button>
+    <button class="m-btn" id="btn-brake">■ REM</button>
+    <button class="m-btn" id="btn-right">CEPAT ►</button>
+  </div>
+  <div id="ctrl-bar">[ ← ] PERCEPAT &nbsp;|&nbsp; [ → ] PERLAMBAT &nbsp;|&nbsp; [ SPACE ] REM DARURAT</div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const W = 800, H = 320;
+
+const STATIONS = [
+  {name:'BOGOR',      dist:0},
+  {name:'CILEBUT',    dist:2200},
+  {name:'BOJONGGEDE', dist:4600},
+  {name:'CITAYAM',    dist:7200},
+  {name:'DEPOK',      dist:10000},
+  {name:'MANGGARAI',  dist:13500},
+];
+
+// Platform lebih panjang: 260px
+// Stop zone di ujung kanan platform
+// trainX = 80 (posisi fixed kereta di layar)
+// Platform mulai dari stX-20, panjang 260
+// Stop line di ujung kanan platform: stX - 20 + 260 - 10 = stX + 230
+// Kita ingin ujung depan kereta (trainX + 48) = stop line world position
+// Stop zone center = stX + 220 (offset dari station dist anchor)
+
+const PLATFORM_WIDTH = 260;
+// Offset stop line dari anchor stasiun (anchor = stX yg di-render sbg tengah)
+// Kita definisikan: anchor stasiun = ujung kiri platform, stX screen = dist - worldX + platformStartScreenX
+// Mari sederhanakan: STOP_OFFSET = titik di mana ujung depan kereta (trainX+50) harus berhenti
+// Stop line ada di: platform kanan ujung = stScreenAnchor + PLATFORM_WIDTH - 30
+// trainX (screen) = 80, ujung depan = 80 + 50 = 130
+// Kita mau: 130 = stScreenAnchor + PLATFORM_WIDTH - 30
+// stScreenAnchor = dist - worldX + BASE_SCREEN_X
+const BASE_SCREEN_X = 300; // anchor platform kiri di screen
+const STOP_ZONE = 55;
+const PERFECT_ZONE = 16;
+
+let gs, animId;
+
+function initState() {
+  return {
+    running: false, finished: false,
+    trainX: 80,
+    speed: 0, maxSpeed: 8,
+    worldX: 0,
+    stationIdx: 0,
+    score: 0, lives: 3,
+    message: null, msgTimer: 0,
+    stopped: false, stopTimer: 0,
+    keys: {},
+    clouds: Array.from({length:5}, (_,i)=>({x:i*200+100, y:Math.random()*30+20, w:Math.random()*60+50})),
+    buildings: genBuildings(),
+    trees: genTrees(),
+    poles: genPoles(),
+    touchRight:false, touchLeft:false, touchBrake:false,
+  };
+}
+
+function genBuildings() {
+  let arr = [];
+  for(let i=0;i<80;i++){
+    let x = i*170 + Math.random()*60;
+    let h = 40+Math.random()*65; let w = 28+Math.random()*32;
+    let col = ['#e8d5b7','#c9b8a1','#d4c4a8','#bfae96','#f0dfc0','#ddd0b8'][i%6];
+    arr.push({x,h,w,col,floors:Math.floor(h/14)});
+  }
+  return arr;
+}
+function genTrees() {
+  let arr = [];
+  for(let i=0;i<100;i++){
+    arr.push({x:i*120+Math.random()*70, h:18+Math.random()*18, col:['#3a7d44','#2d6a34','#4a8c52','#55a063'][i%4]});
+  }
+  return arr;
+}
+function genPoles() {
+  let arr = [];
+  for(let i=0;i<60;i++) arr.push({x:i*240+120});
+  return arr;
+}
+
+function startGame() {
+  document.getElementById('overlay').style.display = 'none';
+  gs = initState();
+  gs.running = true; gs.speed = 2;
+  if(animId) cancelAnimationFrame(animId);
+  loop();
+}
+
+function showOverlay(html, btnLabel, btnFn) {
+  const ov = document.getElementById('overlay');
+  ov.innerHTML = html + `<button onclick="${btnFn}">${btnLabel}</button>`;
+  ov.style.display = 'flex';
+}
+
+function updateHUD() {
+  document.getElementById('hud-score').textContent = gs.score;
+  document.getElementById('hud-speed-val').textContent = Math.round(gs.speed*12)+' km/h';
+  const next = STATIONS[Math.min(gs.stationIdx, STATIONS.length-1)];
+  document.getElementById('hud-next-val').textContent = next ? next.name : '-';
+  document.getElementById('hud-lives').textContent = '♥ '.repeat(gs.lives).trim()||'☠';
+}
+
+function loop() { update(); draw(); updateHUD(); if(gs.running) animId = requestAnimationFrame(loop); }
+
+// Hitung posisi screen X dari anchor kiri platform stasiun
+function stationScreenX(stIdx) {
+  return STATIONS[stIdx].dist - gs.worldX + BASE_SCREEN_X;
+}
+// Stop line posisi screen (ujung kanan platform)
+function stopLineScreenX(stIdx) {
+  return stationScreenX(stIdx) + PLATFORM_WIDTH - 32;
+}
+// Ujung depan kereta di screen = trainX + 50
+const TRAIN_FRONT = 80 + 50;
+
+function update() {
+  if(!gs.running || gs.finished) return;
+  const k = gs.keys;
+
+  if(gs.stopped) {
+    gs.stopTimer--;
+    if(gs.stopTimer <= 0) {
+      gs.stopped = false;
+      gs.stationIdx++;
+      if(gs.stationIdx >= STATIONS.length) {
+        gs.finished = true; gs.running = false;
+        showOverlay(
+          `<h1 style="color:#ffe066;font-size:10px">SELESAI!<br>KRL TIBA DI MANGGARAI</h1><div class="score-big">${gs.score}</div><p>SKOR AKHIR</p>`,
+          '▶ MAIN LAGI', 'startGame()');
+      } else { gs.speed = 1.5; }
+    }
+    return;
+  }
+
+  const acc = k['ArrowRight'] || gs.touchRight;
+  const brk = k['ArrowLeft'] || gs.touchLeft;
+  const emg = k[' '] || gs.touchBrake;
+
+  if(acc) gs.speed = Math.min(gs.maxSpeed, gs.speed+0.07);
+  if(brk) gs.speed = Math.max(0, gs.speed-0.055);
+  if(emg) gs.speed = Math.max(0, gs.speed-0.20);
+  if(!acc && !brk && !emg) gs.speed = Math.max(0, gs.speed-0.008);
+
+  gs.worldX += gs.speed;
+  gs.clouds.forEach(c => { c.x -= gs.speed*0.15; if(c.x<-130) c.x=W+90; });
+
+  const stopX = stopLineScreenX(gs.stationIdx);
+  const offset = TRAIN_FRONT - stopX; // positive = kereta melewati stop line
+
+  // Jika kereta sudah sangat dekat stop line dan speed 0 → evaluasi
+  if(gs.speed === 0 && Math.abs(offset) < STOP_ZONE + 20) {
+    let pts=0, msg='', col='#fff';
+    if(Math.abs(offset) <= PERFECT_ZONE) {
+      pts=100; msg='SEMPURNA! +100'; col='#ffe066';
+    } else if(Math.abs(offset) <= STOP_ZONE) {
+      pts=50; msg='BAGUS! +50'; col='#66ff99';
+    } else {
+      pts=10; msg='CUKUP +10'; col='#aaaaff';
+    }
+    gs.score += pts;
+    gs.message = {text:msg, col};
+    gs.msgTimer = 90;
+    gs.stopped = true; gs.stopTimer = 130;
+  }
+
+  // Overshoot: kereta lewat jauh melebihi stop line
+  if(offset > STOP_ZONE + 30 && !gs.stopped) {
+    gs.lives--;
+    gs.message = {text:'KELEWAT! -1 ♥', col:'#ff4444'};
+    gs.msgTimer = 90;
+    if(gs.lives<=0) {
+      gs.finished=true; gs.running=false;
+      showOverlay(
+        `<h1 style="color:#ff4444;font-size:10px">GAME OVER</h1><div class="score-big">${gs.score}</div><p>SKOR AKHIR</p>`,
+        '▶ COBA LAGI','startGame()');
+      return;
+    }
+    // Skip stasiun
+    gs.worldX = STATIONS[gs.stationIdx].dist + 300;
+    gs.speed = 0;
+    gs.stationIdx++;
+    if(gs.stationIdx>=STATIONS.length){gs.finished=true;gs.running=false;return;}
+    setTimeout(()=>{if(gs&&!gs.finished)gs.speed=1.5;},1600);
+  }
+
+  if(gs.msgTimer>0) gs.msgTimer--;
+  if(gs.msgTimer===0) gs.message=null;
+}
+
+/* ─── DRAW ─── */
+function draw() {
+  ctx.clearRect(0,0,W,H);
+  drawSky(); drawClouds(); drawBuildings(); drawTrees();
+  drawGround(); drawPoles(); drawRail();
+  drawStationMarker(); drawTrain();
+  if(gs.stopped) drawDoors();
+  drawMessage(); drawSpeedometer();
+}
+
+function pxRect(x,y,w,h){ ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h)); }
+
+function drawSky(){
+  ctx.fillStyle='#87ceeb'; ctx.fillRect(0,0,W,H*0.55);
+  ctx.fillStyle='#b0e0ff'; ctx.fillRect(0,H*0.4,W,H*0.15);
+  ctx.fillStyle='#fff176'; ctx.beginPath(); ctx.arc(690,36,24,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#fffde7'; ctx.beginPath(); ctx.arc(690,36,16,0,Math.PI*2); ctx.fill();
+}
+function drawClouds(){
+  gs.clouds.forEach(c=>{
+    ctx.fillStyle='#ffffffcc';
+    pxRect(c.x,c.y,c.w,14); pxRect(c.x+8,c.y-8,c.w-18,12); pxRect(c.x+c.w-24,c.y-6,22,10);
+  });
+}
+function drawBuildings(){
+  gs.buildings.forEach(b=>{
+    const sx=b.x-gs.worldX*0.85; if(sx<-90||sx>W+90) return;
+    const gy=H*0.55;
+    ctx.fillStyle=b.col; pxRect(sx,gy-b.h,b.w,b.h);
+    ctx.fillStyle='#a0956e'; pxRect(sx,gy-b.h,b.w,4);
+    ctx.fillStyle='#7ec8e3';
+    for(let r=0;r<b.floors;r++) for(let c=0;c<Math.floor(b.w/14);c++) if((r+c)%3!==0) pxRect(sx+4+c*12,gy-b.h+8+r*13,6,8);
+    ctx.fillStyle='#8b6914'; pxRect(sx+b.w/2-3,gy-16,8,16);
+  });
+}
+function drawTrees(){
+  gs.trees.forEach(t=>{
+    const sx=t.x-gs.worldX*0.92; if(sx<-22||sx>W+22) return;
+    ctx.fillStyle='#5d4037'; pxRect(sx+3,H*0.55-t.h*0.5,6,t.h*0.5);
+    ctx.fillStyle=t.col; pxRect(sx,H*0.55-t.h,t.h*0.8,t.h*0.55);
+    pxRect(sx+2,H*0.55-t.h-6,t.h*0.6,8);
+  });
+}
+function drawGround(){
+  ctx.fillStyle='#8bc34a'; pxRect(0,H*0.55,W,20);
+  ctx.fillStyle='#7cb342'; pxRect(0,H*0.57,W,8);
+  ctx.fillStyle='#9e9e9e'; pxRect(0,H*0.6,W,30);
+  ctx.fillStyle='#bdbdbd'; pxRect(0,H*0.6,W,6);
+  ctx.fillStyle='#5d4037';
+  const sp=28, off=gs.worldX%sp;
+  for(let x=-sp;x<W+sp;x+=sp) pxRect(x-off,H*0.605,18,22);
+  ctx.fillStyle='#607d8b'; pxRect(0,H*0.73,W,H*0.27);
+  ctx.fillStyle='#546e7a'; pxRect(0,H*0.73,W,4);
+  ctx.fillStyle='#ffd54f';
+  for(let x=0;x<W+80;x+=80){ const ox=(gs.worldX*0.3)%80; pxRect(x-ox,H*0.82,36,4); }
+}
+function drawPoles(){
+  gs.poles.forEach(p=>{
+    const sx=p.x-gs.worldX; if(sx<-22||sx>W+22) return;
+    ctx.fillStyle='#424242'; pxRect(sx,H*0.2,4,H*0.4);
+    ctx.fillStyle='#757575'; pxRect(sx-14,H*0.2,32,5);
+    ctx.strokeStyle='#555'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(sx+2,H*0.22); ctx.lineTo(sx+252,H*0.22); ctx.stroke();
+  });
+}
+function drawRail(){
+  ctx.fillStyle='#bdbdbd';
+  pxRect(0,H*0.62,W,5); pxRect(0,H*0.67,W,5);
+}
+
+function drawStationMarker(){
+  if(gs.stationIdx>=STATIONS.length) return;
+  const plStartX = stationScreenX(gs.stationIdx);
+  const stopX = stopLineScreenX(gs.stationIdx);
+  const PW = PLATFORM_WIDTH;
+
+  if(plStartX < -PW-50 || plStartX > W+50) return;
+
+  // Platform panjang
+  ctx.fillStyle='#e0e0e0'; pxRect(plStartX-10, H*0.58, PW, 22);
+  ctx.fillStyle='#f5f5f5'; pxRect(plStartX-10, H*0.58, PW, 6);
+  ctx.fillStyle='#bdbdbd'; pxRect(plStartX-10, H*0.575, PW, 4);
+  // Tepi platform kuning (safety line)
+  ctx.fillStyle='#ffd600';
+  pxRect(plStartX-10, H*0.578, PW, 3);
+
+  // Gedung stasiun — di tengah platform
+  const buildX = plStartX + PW/2 - 40;
+  ctx.fillStyle='#1565c0'; pxRect(buildX, H*0.43, 80, H*0.155);
+  ctx.fillStyle='#1976d2'; pxRect(buildX+4, H*0.435, 72, 8);
+  ctx.fillStyle='#fff176'; pxRect(buildX+8, H*0.445, 62, 14);
+  ctx.fillStyle='#1a237e'; ctx.font='bold 6px monospace'; ctx.textAlign='center';
+  ctx.fillText(STATIONS[gs.stationIdx].name, buildX+40, H*0.455);
+
+  // Zona berhenti di UJUNG KANAN platform
+  // Perfect zone (hijau)
+  ctx.fillStyle='rgba(0,230,118,0.55)';
+  pxRect(stopX-PERFECT_ZONE, H*0.58, PERFECT_ZONE*2, 22);
+  // OK zone (kuning) — di kiri perfect
+  ctx.fillStyle='rgba(255,235,59,0.4)';
+  pxRect(stopX-STOP_ZONE, H*0.58, STOP_ZONE-PERFECT_ZONE, 22);
+  // OK zone kanan
+  ctx.fillStyle='rgba(255,235,59,0.4)';
+  pxRect(stopX+PERFECT_ZONE, H*0.58, STOP_ZONE-PERFECT_ZONE, 22);
+
+  // Stop line — merah tebal di ujung kanan
+  ctx.fillStyle='#f44336'; pxRect(stopX-2, H*0.555, 5, 34);
+  // Label STOP
+  ctx.fillStyle='#f44336'; ctx.font='bold 5px monospace'; ctx.textAlign='center';
+  ctx.fillText('STOP', stopX, H*0.55);
+
+  // Jarak hint
+  const offset = TRAIN_FRONT - stopX;
+  if(offset < -10) {
+    const dist = Math.round(Math.abs(offset)/8);
+    ctx.fillStyle='#fff'; ctx.font='6px monospace'; ctx.textAlign='left';
+    ctx.fillText(dist+'m', stopX+10, H*0.56);
+  }
+}
+
+function drawTrain(){
+  const tx = gs.trainX;
+  const ty = H*0.54;
+
+  // ── WARNA ABU-ABU + GARIS MERAH ──
+  // Body utama abu-abu
+  ctx.fillStyle='#757575';
+  pxRect(tx-130, ty-52, 160, 54);
+  // Panel atas abu-abu terang
+  ctx.fillStyle='#bdbdbd';
+  pxRect(tx-130, ty-52, 160, 20);
+  // Garis merah tebal — livery khas
+  ctx.fillStyle='#d32f2f';
+  pxRect(tx-130, ty-34, 160, 7);
+  // Garis merah tipis kedua
+  ctx.fillStyle='#b71c1c';
+  pxRect(tx-130, ty-25, 160, 3);
+
+  // Kabin hidung
+  ctx.fillStyle='#616161';
+  pxRect(tx+28, ty-48, 22, 50);
+  ctx.fillStyle='#424242';
+  pxRect(tx+46, ty-44, 6, 40);
+  // Garis merah di kabin
+  ctx.fillStyle='#d32f2f';
+  pxRect(tx+28, ty-34, 22, 7);
+  ctx.fillStyle='#b71c1c';
+  pxRect(tx+28, ty-25, 22, 3);
+
+  // Jendela penumpang
+  ctx.fillStyle='#b3e5fc';
+  for(let i=0;i<4;i++) pxRect(tx-122+i*36, ty-48, 26, 18);
+  // Bingkai jendela abu gelap
+  ctx.fillStyle='#424242';
+  for(let i=0;i<4;i++){
+    ctx.strokeStyle='#424242'; ctx.lineWidth=1;
+    ctx.strokeRect(tx-122+i*36, ty-48, 26, 18);
+  }
+  // Jendela kabin
+  ctx.fillStyle='#80d8ff';
+  pxRect(tx+30, ty-46, 14, 14);
+  pxRect(tx+30, ty-30, 14, 10);
+
+  // Lampu depan
+  if(gs.speed>0){
+    ctx.fillStyle='#fffde7'; pxRect(tx+46,ty-38,4,8);
+    ctx.fillStyle='#fff9c4'; pxRect(tx+50,ty-36,10,4);
+  } else {
+    ctx.fillStyle='#ff5722'; pxRect(tx+46,ty-38,5,8);
+  }
+  // Lampu merah belakang
+  ctx.fillStyle='#c62828'; pxRect(tx-130,ty-40,4,8);
+  ctx.fillStyle='#e53935'; pxRect(tx-134,ty-38,4,5);
+
+  // Nomor seri
+  ctx.fillStyle='#212121'; ctx.font='bold 5px monospace'; ctx.textAlign='center';
+  ctx.fillText('205-JR', tx-50, ty-2);
+
+  // Kolong / underbody
+  ctx.fillStyle='#212121';
+  pxRect(tx-120,ty,18,7); pxRect(tx-62,ty,18,7); pxRect(tx+2,ty,18,7);
+
+  // Roda
+  [tx-112,tx-90,tx-52,tx-30,tx+6,tx+16].forEach(wx=>{
+    ctx.fillStyle='#424242'; pxRect(wx,ty+5,14,14);
+    ctx.fillStyle='#757575'; pxRect(wx+3,ty+7,8,8);
+    ctx.fillStyle='#9e9e9e'; pxRect(wx+5,ty+9,4,4);
+  });
+
+  // Pantograf
+  ctx.strokeStyle='#78909c'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(tx-50,ty-52); ctx.lineTo(tx-40,ty-72); ctx.lineTo(tx-30,ty-52); ctx.stroke();
+  ctx.fillStyle='#546e7a'; pxRect(tx-60,ty-73,40,3);
+
+  // Percikan rem
+  if((gs.keys[' ']||gs.touchBrake) && gs.speed>0.3){
+    ctx.fillStyle='#ff9800';
+    for(let i=0;i<3;i++) pxRect(tx-112+i*50+Math.random()*6, ty+16, 3, 3);
+    ctx.fillStyle='#ffcc02';
+    pxRect(tx-90+Math.random()*4, ty+18, 2, 2);
+  }
+}
+
+function drawDoors(){
+  const tx=gs.trainX, ty=H*0.54;
+  ctx.fillStyle='#37474f';
+  pxRect(tx-102,ty-40,6,38); pxRect(tx-78,ty-40,6,38);
+  pxRect(tx-62,ty-40,6,38);  pxRect(tx-38,ty-40,6,38);
+  ctx.fillStyle='#546e7a';
+  pxRect(tx-100,ty-40,22,38); pxRect(tx-60,ty-40,22,38);
+}
+
+function drawMessage(){
+  if(!gs.message||gs.msgTimer<=0) return;
+  ctx.globalAlpha=Math.min(1,gs.msgTimer/30);
+  ctx.font='bold 14px monospace'; ctx.textAlign='center';
+  ctx.fillStyle=gs.message.col;
+  ctx.fillText(gs.message.text, W/2, H/2-20);
+  ctx.globalAlpha=1;
+}
+
+function drawSpeedometer(){
+  const bx=W-120,by=H-30,bw=100,bh=14;
+  ctx.fillStyle='#000a'; pxRect(bx-4,by-4,bw+8,bh+8);
+  ctx.fillStyle='#333'; pxRect(bx,by,bw,bh);
+  const r=gs.speed/gs.maxSpeed;
+  ctx.fillStyle=r<0.5?'#66ff99':r<0.8?'#ffe066':'#ff4444';
+  pxRect(bx,by,Math.round(bw*r),bh);
+  ctx.fillStyle='#fff'; ctx.font='6px monospace'; ctx.textAlign='left';
+  ctx.fillText('SPEED',bx,by-2);
+}
+
+/* ─── INPUT ─── */
+document.addEventListener('keydown',e=>{
+  if(!gs||!gs.running) return;
+  gs.keys[e.key]=true;
+  if(e.key===' '||e.key==='ArrowLeft'||e.key==='ArrowRight') e.preventDefault();
+});
+document.addEventListener('keyup',e=>{ if(gs) gs.keys[e.key]=false; });
+
+function setupMobile(){
+  const btnR=document.getElementById('btn-right');
+  const btnL=document.getElementById('btn-left');
+  const btnB=document.getElementById('btn-brake');
+  ['touchstart','mousedown'].forEach(ev=>{
+    btnR.addEventListener(ev,e=>{e.preventDefault();if(gs)gs.touchRight=true;},{passive:false});
+    btnL.addEventListener(ev,e=>{e.preventDefault();if(gs)gs.touchLeft=true;},{passive:false});
+    btnB.addEventListener(ev,e=>{e.preventDefault();if(gs)gs.touchBrake=true;},{passive:false});
+  });
+  ['touchend','mouseup','touchcancel'].forEach(ev=>{
+    btnR.addEventListener(ev,()=>{if(gs)gs.touchRight=false;});
+    btnL.addEventListener(ev,()=>{if(gs)gs.touchLeft=false;});
+    btnB.addEventListener(ev,()=>{if(gs)gs.touchBrake=false;});
+  });
+}
+setupMobile();
+</script>
+</body>
+</html>
